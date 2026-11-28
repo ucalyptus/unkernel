@@ -1,0 +1,10 @@
+// Cloudflare Workers (static assets + Nitro's worker):
+// `NITRO_PRESET=cloudflare_module pnpm build:web`, then from web/:
+// `wrangler deploy -c .output/server/wrangler.json`.
+// Nitro merges this into the generated config.
+{
+	"name": "unkernel",
+	"compatibility_date": "2026-11-24",
+	"compatibility_flags": ["nodejs_compat"],
+	"routes": [{ "pattern": "unkernel.ucalyptus.me", "custom_domain": true }]
+}

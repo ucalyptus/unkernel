@@ -7,6 +7,7 @@ dist/
 web/.output/
 web/.wland-local/
 web/.vercel/
+web/.wrangler/
 web/kernel/
 web/public/distros/
 tmp/

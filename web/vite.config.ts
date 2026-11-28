@@ -372,8 +372,19 @@ export default defineConfig({
 					headers: {
 						"cross-origin-opener-policy": "same-origin",
 						"cross-origin-embedder-policy": "require-corp",
+						// Baseline hardening: no MIME sniffing, no framing by other origins
+						// (the guest preview's iframe is same-origin), no full URLs in
+						// cross-origin referrers, HTTPS only.
+						"x-content-type-options": "nosniff",
+						"x-frame-options": "SAMEORIGIN",
+						"referrer-policy": "strict-origin-when-cross-origin",
+						"strict-transport-security": "max-age=31536000",
 					},
 				},
+				// The page itself: no-transform keeps a CDN from rewriting it, e.g.
+				// Cloudflare's Web Analytics beacon, a cross-origin script that COEP
+				// blocks and the page's bootstrap then reports as a failed script.
+				"/": { headers: { "cache-control": "no-transform" } },
 				// Checked for updates on every load (src/sw.ts); not cached by the CDN.
 				"/vm-sw.js": { headers: { "cache-control": "no-cache" } },
 				// The preview's WebSocket shim, which vm-sw.js puts into guest pages: in step with the worker.
