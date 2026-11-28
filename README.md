@@ -157,9 +157,10 @@ Ctrl-Shift-O elsewhere); Settings has the options and export or reset for
 your disk, System the diagnostics. Ctrl-A n (⌘J n on a Mac) or `+` on
 a Terminal window's tabs opens another terminal with its own shell, up to
 9; Ctrl-A (⌘J) and a digit switches, and Ctrl-A ? lists every shortcut. The
-wallpaper is a random photo from [Lorem Picsum](https://picsum.photos/)
-by default, so the page fetches one from picsum.photos on every load;
-the built-in wallpaper or a preset (Settings > Desktop) stops that.
+wallpaper is a muted, low-resolution video loop served with the page by
+default; Random (a photo from [Lorem Picsum](https://picsum.photos/), which
+the page fetches from picsum.photos on every load), the built-in wallpaper
+or a preset can replace it (Settings > Desktop).
 
 The page takes a few URL parameters:
 

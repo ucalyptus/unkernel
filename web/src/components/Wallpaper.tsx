@@ -36,11 +36,16 @@ export function Wallpaper() {
 		return () => clearTimeout(t);
 	}, [shown]);
 
-	const photo = !!shown?.url;
+	const photo = !!(shown?.url || shown?.video);
 	if (!layers.length || shown?.key === "default" && layers.length === 1) return null;
 	return (
 		<div id="wallpaper" aria-hidden="true" className="wallpaper">
 			{layers.map(({ id, s }, i) => s.key === "default" ? <div key={id} className={i ? "wp-in wp-default" : "wp-default"} />
+				// The video fits the screen whole; the bars beside it are a blurred, translucent copy of it.
+				: s.video ? <div key={id} className={i ? "wp-in wp-video" : "wp-video"}>
+					<video className="wp-video-pad" src={s.video} autoPlay muted loop playsInline disablePictureInPicture preload="auto" />
+					<video className="wp-video-fit" src={s.video} autoPlay muted loop playsInline disablePictureInPicture preload="auto" />
+				</div>
 				: s.url ? <img key={id} src={s.blurUrl ?? s.url} alt="" draggable={false} className={i ? "wp-in" : undefined} />
 				: <div key={id} className={i ? "wp-in" : undefined} style={{ background: s.css }} />)}
 			{photo && <div className="wp-dim" style={{ backgroundColor: `rgb(0 0 0 / ${Math.round(dim * 100)}%)` }} />}

@@ -4,7 +4,8 @@
 // drawn by components/Wallpaper.tsx): the wallpaper and how dim and soft a
 // photo is under the top bar and the Dock. Applied at once, no reboot.
 //
-// - Wallpapers: Random (the default: a photo of PHOTOS on each load, never
+// - Wallpapers: Video (the default: VIDEO_URL, a muted low-resolution loop
+//   served with the page, under the dim), Random (a photo of PHOTOS on each load, never
 //   the one before; Next rolls again, Keep pins it), the built-in default
 //   (style.css: the gradient on #app and the mark on #desktop, no request), CSS
 //   presets (PRESETS), and a chosen photo. Photos are Lorem Picsum's
@@ -66,7 +67,7 @@ export interface Photo {
 	h: number;
 }
 export interface Preset { id: string; name: string; css: string; luma: number }
-export type Wallpaper = { kind: "random" } | { kind: "default" } | { kind: "preset"; id: string } | { kind: "photo"; photo: Photo };
+export type Wallpaper = { kind: "video" } | { kind: "random" } | { kind: "default" } | { kind: "preset"; id: string } | { kind: "photo"; photo: Photo };
 export interface Prefs {
 	wallpaper: Wallpaper;
 	/** The black overlay over a photo, 0 to DIM_MAX. */
@@ -82,6 +83,10 @@ export interface WallpaperHint { css: string; light: boolean; luma: number }
 export const DIM_MAX = 0.7;
 export const DIM_DEFAULT = 0.25;
 const DEFAULT_LUMA = 0.04;
+/** The default wallpaper: a muted, low-resolution video loop (public/wallpaper.mp4), same-origin. */
+export const VIDEO_URL = "/wallpaper.mp4";
+/** What the video wallpaper shows: black first paint (HINT_KEY), its luma taken as dark. */
+const VIDEO_SHOWN = { key: "video", video: VIDEO_URL, css: "#000", luma: 0.2 } as const;
 
 /** Built-in wallpapers, drawn in CSS. */
 export const PRESETS: Preset[] = [
@@ -122,7 +127,7 @@ export const PHOTOS: Photo[] = [
 	{ id: "16", author: "Paul Jarvis", w: 2500, h: 1667, src: "gkT4FfgHO5o" },
 ];
 
-export const DEFAULT_PREFS: Prefs = { wallpaper: { kind: "random" }, dim: DIM_DEFAULT, blur: false, last: null };
+export const DEFAULT_PREFS: Prefs = { wallpaper: { kind: "video" }, dim: DIM_DEFAULT, blur: false, last: null };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length < 200;
@@ -140,8 +145,9 @@ export function parsePrefs(raw: string | null): Prefs {
 	let v: Partial<Record<keyof Prefs, unknown>>;
 	try { v = JSON.parse(raw ?? "{}") ?? {}; } catch { return { ...DEFAULT_PREFS }; }
 	const w = v.wallpaper as { kind?: unknown; id?: unknown; photo?: unknown } | undefined;
-	let wallpaper: Wallpaper = { kind: "random" };
-	if (w?.kind === "default") wallpaper = { kind: "default" };
+	let wallpaper: Wallpaper = { kind: "video" };
+	if (w?.kind === "random") wallpaper = { kind: "random" };
+	else if (w?.kind === "default") wallpaper = { kind: "default" };
 	else if (w?.kind === "preset" && PRESETS.some((p) => p.id === w.id)) wallpaper = { kind: "preset", id: w.id as string };
 	else if (w?.kind === "photo") { const photo = parsePhoto(w.photo); if (photo) wallpaper = { kind: "photo", photo }; }
 	return {
@@ -152,9 +158,9 @@ export function parsePrefs(raw: string | null): Prefs {
 	};
 }
 
-/** A wallpaper's identity: "random", "default", "preset:<id>", "photo:<id>". */
+/** A wallpaper's identity: "video", "random", "default", "preset:<id>", "photo:<id>". */
 export function wallpaperKey(w: Wallpaper): string {
-	return w.kind === "random" || w.kind === "default" ? w.kind : w.kind === "preset" ? `preset:${w.id}` : `photo:${w.photo.id}`;
+	return w.kind === "video" || w.kind === "random" || w.kind === "default" ? w.kind : w.kind === "preset" ? `preset:${w.id}` : `photo:${w.photo.id}`;
 }
 
 /** Random's pick: a photo of the pool not in `not` (any, if that leaves none). */
@@ -227,6 +233,8 @@ export interface Shown {
 	key: string;
 	css?: string;
 	url?: string;
+	/** The video wallpaper's URL. */
+	video?: string;
 	/** The photo pre-blurred (a small canvas, scaled up), while blur is on. */
 	blurUrl?: string;
 	/** The photo's credit. */
@@ -274,8 +282,8 @@ function applyRoot(writeHint = true): void {
 	if (typeof document === "undefined") return;
 	const { prefs, shown } = desktop$.get();
 	const root = document.documentElement;
-	const kind = !shown ? (readHint() ? "photo" : "default") : shown.key === "default" ? "default" : shown.url ? "photo" : "preset";
-	const t = shown ? tone(shown.luma, shown.url ? prefs.dim : 0) : (() => { const h = readHint(); return h ? { luma: h.luma, light: h.light } : tone(DEFAULT_LUMA, 0); })();
+	const kind = !shown ? (readHint() ? "photo" : "default") : shown.key === "default" ? "default" : shown.url || shown.video ? "photo" : "preset";
+	const t = shown ? tone(shown.luma, shown.url || shown.video ? prefs.dim : 0) : (() => { const h = readHint(); return h ? { luma: h.luma, light: h.light } : tone(DEFAULT_LUMA, 0); })();
 	root.dataset.wallpaper = t.light ? "light" : "dark";
 	root.style.setProperty("--wallpaper-luma", String(t.luma));
 	if (shown) root.dataset.wallpaperKind = kind;
@@ -440,7 +448,7 @@ export async function setWallpaper(w: Wallpaper): Promise<void> {
 		desktop$.set({ pending: null, error: null });
 		commit({ wallpaper: w });
 		const p = w.kind === "preset" ? presetOf(w.id) : undefined;
-		show(p ? { key, css: p.css, luma: p.luma } : { key, luma: DEFAULT_LUMA }, null);
+		show(w.kind === "video" ? VIDEO_SHOWN : p ? { key, css: p.css, luma: p.luma } : { key, luma: DEFAULT_LUMA }, null);
 		void cachePhoto(null);
 		return;
 	}
@@ -513,7 +521,9 @@ export function startDesktop(): void {
 	started = true;
 	const w = desktop$.get().prefs.wallpaper;
 	applyRoot(false);
-	if (w.kind === "preset") {
+	if (w.kind === "video") {
+		show(VIDEO_SHOWN, null);
+	} else if (w.kind === "preset") {
 		const p = presetOf(w.id)!;
 		show({ key: wallpaperKey(w), css: p.css, luma: p.luma }, null);
 	} else if (w.kind === "default") {

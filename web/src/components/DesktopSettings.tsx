@@ -3,7 +3,8 @@
 // Settings > Desktop (Settings.tsx; the state is desktop.ts): how the
 // desktop looks, applied at once and kept in this browser (localStorage
 // kw.desktop), not a boot option.
-// - Wallpaper: thumbnails of Random (the default: the photo shown, with a
+// - Wallpaper: thumbnails of Video (the default: the muted loop,
+//   desktop.ts VIDEO_URL), Random (the photo shown, with a
 //   shuffle glyph; while it is the wallpaper, Next rolls again and Keep pins
 //   the photo), the built-in default (the gradient and the mark) and the CSS
 //   presets; then Photos, Lorem Picsum's: the curated ones and More (another
@@ -20,7 +21,7 @@
 import { useState, type ReactNode } from "react";
 import { AUTO_HIDE_MS, hideConsolePref, setHideConsolePref } from "../autohide.ts";
 import {
-	DIM_MAX, PHOTOS, PRESETS, keepRandom, morePhotos, nextRandom, photoLink, setBlur, setDim, setWallpaper, thumbUrl, useDesktop, wallpaperKey,
+	DIM_MAX, PHOTOS, PRESETS, VIDEO_URL, keepRandom, morePhotos, nextRandom, photoLink, setBlur, setDim, setWallpaper, thumbUrl, useDesktop, wallpaperKey,
 	type Photo, type Wallpaper,
 } from "../desktop.ts";
 import { useAppVisible } from "../sysapps.ts";
@@ -71,6 +72,9 @@ function Builtins() {
 	return (
 		<>
 			<div className={GRID}>
+				<Tile label="Video" w={{ kind: "video" }}>
+					<video src={VIDEO_URL} muted playsInline preload="metadata" className="absolute inset-0 size-full object-cover" />
+				</Tile>
 				<Tile label="Random photo, a new one each load" w={{ kind: "random" }}>
 					{url ? <img src={url} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
 						: <span className="absolute inset-0 bg-[linear-gradient(135deg,#1d2c52,#432150_50%,#1a382f)]" />}

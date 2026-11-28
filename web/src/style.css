@@ -287,6 +287,10 @@
 .wallpaper { position: absolute; inset: 0; z-index: var(--z-wallpaper); overflow: hidden; pointer-events: none; contain: strict; }
 .wallpaper > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 .wallpaper > img { object-fit: cover; user-select: none; -webkit-user-select: none; }
+/* The video wallpaper: the whole video (contain), padded by a blurred, translucent copy of it. */
+.wallpaper > .wp-video > video { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
+.wallpaper > .wp-video > .wp-video-pad { object-fit: cover; filter: blur(28px) saturate(1.15); opacity: .4; transform: scale(1.12); }
+.wallpaper > .wp-video > .wp-video-fit { object-fit: contain; }
 .wallpaper > .wp-default { background: radial-gradient(130% 90% at 50% -10%, #171717 0%, #070707 55%, #000 100%); }
 .wallpaper > .wp-in { animation: wp-in .45s ease-out both; }
 .wallpaper > .wp-dim { transition: background-color .2s; }
