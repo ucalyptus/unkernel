@@ -413,8 +413,8 @@ interface PageJson {
 	kernel: PageFile; kernelSmp: PageFile | null; gl: PageFile[] | null; vk: PageFile | null; distros: IndexEntry[];
 }
 
-/** The release mirror's base (see the top). */
-const MIRROR = (process.env.KW_MIRROR || DEFAULT_MIRROR).replace(/\/+$/, "");
+/** The release mirror's base (see the top); vite.config.ts allows scripts from its origin. */
+export const MIRROR = (process.env.KW_MIRROR || DEFAULT_MIRROR).replace(/\/+$/, "");
 
 /** The release's page.json as the page's source, its files on the mirror (see the top); `why`: why no local build. */
 async function releaseSource(why: string): Promise<PageSource> {

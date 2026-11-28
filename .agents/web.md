@@ -2315,6 +2315,20 @@ installs come from the data disk on later tours. `KW.showcase` has
   the newest release: deploy only after a release with this layout
   (unkernel.wasm, distros.json, the images) exists. The images are about
   77 MB of static files (alpine 4.0, debian 72.6 MB).
+- On Cloudflare Workers (static assets plus Nitro's worker; this fork's
+  unkernel.ucalyptus.me): `NITRO_PRESET=cloudflare_module pnpm build:web`,
+  then `wrangler deploy -c .output/server/wrangler.json` from `web/`
+  (`web/wrangler.jsonc` names the Worker and its custom domain). The
+  release's files come from the mirror, so nothing large is uploaded, and
+  no compressed siblings are written (the edge compresses). The default
+  Wisp server does not accept that origin: the guest's network reaches
+  only the fetch() routes (apt from Debian's mirror) there.
+- A build sends a Content-Security-Policy (`vite.config.ts`
+  `contentSecurityPolicy()`): scripts from this origin, the mirror, blob:
+  and wasm, and the inline scripts and `on*=` handlers of `index.html`,
+  `profile.html`, `smp-probe.html` and `public/reset.html` by hash, read
+  from those files when the build starts. A new inline script elsewhere
+  needs its page added there. The dev server sends none.
 - A LAN `http://` page is not a secure context: no clipboard API, no
   `deviceMemory`, no Web Locks, and no cross-origin isolation. It still
   works.

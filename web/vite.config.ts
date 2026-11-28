@@ -52,6 +52,7 @@
 // Runtime settings (environment variables of the built Node server):
 //   PORT, HOST (NITRO_PORT, NITRO_HOST)  where it listens (default: port 3000, all interfaces)
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { copyFile, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -61,7 +62,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { nitro } from "nitro/vite";
-import { GL_FILES, VK_FILE, baseSplit, pageSource, rescanImages, servedName, splitBase, type PageImage } from "./scripts/kernel.ts";
+import { GL_FILES, MIRROR, VK_FILE, baseSplit, pageSource, rescanImages, servedName, splitBase, type PageImage } from "./scripts/kernel.ts";
 import { IMMUTABLE, distroReply } from "./server/range.ts";
 
 const require = createRequire(import.meta.url);
@@ -70,6 +71,31 @@ const git = (...args: string[]) => {
 	try { return execFileSync("git", args, { cwd: import.meta.dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
 	catch { return ""; }
 };
+
+/** `vite build` (the CSP below is a build's only: the dev server injects inline scripts of its own). */
+const BUILD = process.argv.includes("build");
+
+/** The pages whose inline scripts and event handlers the CSP allows, by hash (a build keeps them verbatim). */
+const CSP_PAGES = ["index.html", "profile.html", "smp-probe.html", "public/reset.html"];
+
+/**
+ * The pages' Content-Security-Policy, for scripts and embedding (connections,
+ * images and frames stay open: apps fetch from many hosts). Scripts: this
+ * origin, the release mirror (the GL renderer's virgl.mjs), blob: (the SDK's
+ * worker and audio worklet sources), compiled wasm (the kernel and the JIT),
+ * and the pages' own inline scripts and handlers by hash.
+ */
+function contentSecurityPolicy(): string {
+	const sha = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
+	const scripts = new Set<string>(), handlers = new Set<string>();
+	for (const page of CSP_PAGES) {
+		const html = readFileSync(path.join(import.meta.dirname, page), "utf8");
+		for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) scripts.add(sha(m[1]!));
+		for (const m of html.matchAll(/\son[a-z]+="([^"]*)"/g)) handlers.add(sha(m[1]!));
+	}
+	const script = ["'self'", "'wasm-unsafe-eval'", "blob:", new URL(MIRROR).origin, ...scripts, ...(handlers.size ? ["'unsafe-hashes'", ...handlers] : [])];
+	return [`script-src ${script.join(" ")}`, "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"].join("; ");
+}
 
 /**
  * __KW_BUILD__ (src/env.d.ts), shown in the About dialog: the Linux release
@@ -349,8 +375,10 @@ export default defineConfig({
 			// The kernel (9 MiB) is sent br/zstd/gzip-encoded by the Node server.
 			// Every file in the output's public directory is compressed (types
 			// it does not know count as text), which is why the distro images
-			// are copied in only afterwards (unkernel:distro-images).
-			compressPublicAssets: true,
+			// are copied in only afterwards (unkernel:distro-images). Not on
+			// Cloudflare, whose edge compresses itself and serves the siblings
+			// as opaque files.
+			compressPublicAssets: !process.env.NITRO_PRESET?.startsWith("cloudflare"),
 			// An earlier dev server's links to the images (web/public/distros/,
 			// gitignored): never part of a build.
 			ignore: ["public/distros/**"],
@@ -374,17 +402,23 @@ export default defineConfig({
 						"cross-origin-embedder-policy": "require-corp",
 						// Baseline hardening: no MIME sniffing, no framing by other origins
 						// (the guest preview's iframe is same-origin), no full URLs in
-						// cross-origin referrers, HTTPS only.
+						// cross-origin referrers, HTTPS only, no device APIs the page
+						// never uses, and the CSP above.
 						"x-content-type-options": "nosniff",
 						"x-frame-options": "SAMEORIGIN",
 						"referrer-policy": "strict-origin-when-cross-origin",
-						"strict-transport-security": "max-age=31536000",
+						"strict-transport-security": "max-age=31536000; includeSubDomains",
+						"permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), display-capture=()",
+						...(BUILD ? { "content-security-policy": contentSecurityPolicy() } : {}),
 					},
 				},
-				// The page itself: no-transform keeps a CDN from rewriting it, e.g.
+				// The pages: no-transform keeps a CDN from rewriting them, e.g.
 				// Cloudflare's Web Analytics beacon, a cross-origin script that COEP
-				// blocks and the page's bootstrap then reports as a failed script.
+				// and the CSP block and the page's bootstrap then reports as a failed script.
 				"/": { headers: { "cache-control": "no-transform" } },
+				"/reset": { headers: { "cache-control": "no-transform" } },
+				"/profile": { headers: { "cache-control": "no-transform" } },
+				"/smp-probe": { headers: { "cache-control": "no-transform" } },
 				// Checked for updates on every load (src/sw.ts); not cached by the CDN.
 				"/vm-sw.js": { headers: { "cache-control": "no-cache" } },
 				// The preview's WebSocket shim, which vm-sw.js puts into guest pages: in step with the worker.
