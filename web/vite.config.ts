@@ -26,9 +26,10 @@
 // /_vk/kwvk-naga.wasm in dev (serveGl()), /assets/kwvk-naga-<sha256
 // prefix>.wasm in a build.
 //
-// A release is loaded from the release mirror instead (scripts/kernel.ts):
-// the kernels, the GL renderer, the Vulkan translator and the images are
-// the mirror's URLs, and nothing is emitted or copied.
+// A release's kernels (gzipped), GL renderer and Vulkan translator are
+// fetched from GitHub and checked at build time (scripts/kernel.ts pinned())
+// and emitted the same way (the kernels as hashed .gz assets); only its
+// images stay on the release mirror, and nothing is copied for them.
 //
 // The images: the dev server answers /distros/<name>.erofs itself
 // (serveDistros(), revalidated: a local image is rebuilt in place); a build
@@ -62,7 +63,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { nitro } from "nitro/vite";
-import { GL_FILES, MIRROR, VK_FILE, baseSplit, pageSource, rescanImages, servedName, splitBase, type PageImage } from "./scripts/kernel.ts";
+import { GL_FILES, VK_FILE, baseSplit, pageSource, rescanImages, servedName, splitBase, type PageImage } from "./scripts/kernel.ts";
 import { IMMUTABLE, distroReply } from "./server/range.ts";
 
 const require = createRequire(import.meta.url);
@@ -75,26 +76,42 @@ const git = (...args: string[]) => {
 /** `vite build` (the CSP below is a build's only: the dev server injects inline scripts of its own). */
 const BUILD = process.argv.includes("build");
 
-/** The pages whose inline scripts and event handlers the CSP allows, by hash (a build keeps them verbatim). */
-const CSP_PAGES = ["index.html", "profile.html", "smp-probe.html", "public/reset.html"];
-
 /**
- * The pages' Content-Security-Policy, for scripts and embedding (connections,
- * images and frames stay open: apps fetch from many hosts). Scripts: this
- * origin, the release mirror (the GL renderer's virgl.mjs), blob: (the SDK's
- * worker and audio worklet sources), compiled wasm (the kernel and the JIT),
- * and the pages' own inline scripts and handlers by hash.
+ * A page's Content-Security-Policy, with the inline scripts and on*=
+ * handlers of `page` (relative to web/) by hash; none without one.
+ * Everything else is this origin (default-src), except: scripts also from
+ * blob: (the SDK's worker and audio worklet sources) and compiled wasm (the
+ * kernel and the JIT); inline styles (React's style attributes, the pages'
+ * <style>); images from Lorem Picsum (desktop.ts), data: and blob:; frames
+ * from the docs site (src/docs.ts DOCS_URL); connections to any https/wss
+ * host (the apps' downloads, the image mirror, Wisp servers, ?wisp= ones)
+ * and a Wisp server on localhost.
  */
-function contentSecurityPolicy(): string {
+function contentSecurityPolicy(page?: string): string {
 	const sha = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
-	const scripts = new Set<string>(), handlers = new Set<string>();
-	for (const page of CSP_PAGES) {
+	const scripts: string[] = [], handlers: string[] = [];
+	if (page) {
 		const html = readFileSync(path.join(import.meta.dirname, page), "utf8");
-		for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) scripts.add(sha(m[1]!));
-		for (const m of html.matchAll(/\son[a-z]+="([^"]*)"/g)) handlers.add(sha(m[1]!));
+		for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) scripts.push(sha(m[1]!));
+		for (const m of html.matchAll(/\son[a-z]+="([^"]*)"/g)) handlers.push(sha(m[1]!));
 	}
-	const script = ["'self'", "'wasm-unsafe-eval'", "blob:", new URL(MIRROR).origin, ...scripts, ...(handlers.size ? ["'unsafe-hashes'", ...handlers] : [])];
-	return [`script-src ${script.join(" ")}`, "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"].join("; ");
+	const script = ["'self'", "'wasm-unsafe-eval'", "blob:", ...scripts, ...(handlers.length ? ["'unsafe-hashes'", ...handlers] : [])];
+	return [
+		"default-src 'self'",
+		`script-src ${script.join(" ")}`,
+		"style-src 'self' 'unsafe-inline'",
+		"img-src 'self' data: blob: https://picsum.photos https://fastly.picsum.photos",
+		"media-src 'self' blob:",
+		"font-src 'self' data:",
+		"connect-src 'self' https: wss: blob: data: ws://localhost:* ws://127.0.0.1:*",
+		"worker-src 'self' blob:",
+		"frame-src 'self' https://docs.unkernel.dev",
+		"manifest-src 'self'",
+		"object-src 'none'",
+		"base-uri 'self'",
+		"form-action 'self'",
+		"frame-ancestors 'self'",
+	].join("; ");
 }
 
 /**
@@ -268,10 +285,12 @@ export default defineConfig({
 				const dev = this.environment.mode === "dev";
 				const s = await pageSource(dev);
 				let up: string, smp: string;
-				const abs = (u: string) => `new URL(${JSON.stringify(u)})`;
 				if (s.remote) {
-					up = abs(s.remote.kernel);
-					smp = s.remote.kernelSmp ? abs(s.remote.kernelSmp) : "null";
+					// The release's kernels, pinned at build time (scripts/kernel.ts pinned()).
+					const pinnedUrl = async (file: string) => dev ? `new URL(${JSON.stringify(`/@fs${file}`)}, import.meta.url)`
+						: `new URL(import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: "asset", name: path.basename(file), source: await readFile(file) })}, import.meta.url)`;
+					up = await pinnedUrl(s.remote.kernel);
+					smp = s.remote.kernelSmp ? await pinnedUrl(s.remote.kernelSmp) : "null";
 				} else if (dev) {
 					const files = await splitBase(s.base);
 					up = `new URL(${JSON.stringify(`/@fs${files.up}`)}, import.meta.url)`;
@@ -285,8 +304,7 @@ export default defineConfig({
 				}
 				let gl = "null";
 				// Against the location, not import.meta.url, which Vite would turn into an /@fs/ path.
-				if (!s.gl && s.remote?.gl) gl = abs(s.remote.gl);
-				else if (s.gl && dev) gl = `new URL("/_gl/${GL_FILES[0]}", globalThis.location.href)`;
+				if (s.gl && dev) gl = `new URL("/_gl/${GL_FILES[0]}", globalThis.location.href)`;
 				else if (s.gl) {
 					// Fixed names in a directory named by their content: virgl.mjs loads ./virgl.wasm.
 					const dir = `assets/virgl-${s.gl.sha256.slice(0, 16)}`;
@@ -295,8 +313,7 @@ export default defineConfig({
 					gl = `new URL(import.meta.ROLLUP_FILE_URL_${ref}, import.meta.url)`;
 				}
 				let vk = "null";
-				if (!s.vk && s.remote?.vk) vk = abs(s.remote.vk);
-				else if (s.vk && dev) vk = `new URL("/_vk/${VK_FILE}", globalThis.location.href)`;
+				if (s.vk && dev) vk = `new URL("/_vk/${VK_FILE}", globalThis.location.href)`;
 				else if (s.vk) {
 					const ref = this.emitFile({ type: "asset", fileName: `assets/kwvk-naga-${s.vk.sha256.slice(0, 16)}.wasm`, source: await readFile(s.vk.wasm) });
 					vk = `new URL(import.meta.ROLLUP_FILE_URL_${ref}, import.meta.url)`;
@@ -383,6 +400,8 @@ export default defineConfig({
 			// gitignored): never part of a build.
 			ignore: ["public/distros/**"],
 			handlers: [
+				// Methods: GET and HEAD reach the page; OPTIONS gets 204 with Allow, anything else 405.
+				{ route: "/**", handler: "./server/methods.ts", middleware: true },
 				// The guest preview (src/preview.ts): /vm/** reaches the server only when the
 				// service worker (public/vm-sw.js, served at /vm-sw.js) did not answer.
 				{ route: "/vm/**", handler: "./server/vm.ts" },
@@ -403,22 +422,23 @@ export default defineConfig({
 						// Baseline hardening: no MIME sniffing, no framing by other origins
 						// (the guest preview's iframe is same-origin), no full URLs in
 						// cross-origin referrers, HTTPS only, no device APIs the page
-						// never uses, and the CSP above.
+						// never uses, and the CSP above: index.html's hashes here, since
+						// any other path serves the page too.
 						"x-content-type-options": "nosniff",
 						"x-frame-options": "SAMEORIGIN",
 						"referrer-policy": "strict-origin-when-cross-origin",
 						"strict-transport-security": "max-age=31536000; includeSubDomains",
 						"permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), display-capture=()",
-						...(BUILD ? { "content-security-policy": contentSecurityPolicy() } : {}),
+						...(BUILD ? { "content-security-policy": contentSecurityPolicy("index.html") } : {}),
 					},
 				},
 				// The pages: no-transform keeps a CDN from rewriting them, e.g.
 				// Cloudflare's Web Analytics beacon, a cross-origin script that COEP
 				// and the CSP block and the page's bootstrap then reports as a failed script.
 				"/": { headers: { "cache-control": "no-transform" } },
-				"/reset": { headers: { "cache-control": "no-transform" } },
-				"/profile": { headers: { "cache-control": "no-transform" } },
-				"/smp-probe": { headers: { "cache-control": "no-transform" } },
+				"/reset": { headers: { "cache-control": "no-transform", ...(BUILD ? { "content-security-policy": contentSecurityPolicy("public/reset.html") } : {}) } },
+				"/profile": { headers: { "cache-control": "no-transform", ...(BUILD ? { "content-security-policy": contentSecurityPolicy() } : {}) } },
+				"/smp-probe": { headers: { "cache-control": "no-transform", ...(BUILD ? { "content-security-policy": contentSecurityPolicy() } : {}) } },
 				// Checked for updates on every load (src/sw.ts); not cached by the CDN.
 				"/vm-sw.js": { headers: { "cache-control": "no-cache" } },
 				// The preview's WebSocket shim, which vm-sw.js puts into guest pages: in step with the worker.
@@ -460,6 +480,17 @@ export default defineConfig({
 				},
 			},
 		},
+		{
+			// Cloudflare: one CSP per static page (cloudflareHeaders()), after
+			// Nitro wrote _headers.
+			name: "unkernel:cloudflare-headers",
+			buildApp: {
+				order: "post",
+				async handler() {
+					if (output?.preset.startsWith("cloudflare")) await cloudflareHeaders(path.join(output.publicDir, "_headers"));
+				},
+			},
+		},
 	],
 });
 
@@ -481,6 +512,24 @@ async function vercelImmutable(file: string): Promise<void> {
 	});
 	await writeFile(file, `${JSON.stringify(config, null, 2)}\n`);
 	console.log(`[kernel] ${path.relative(process.cwd(), file)}: /distros/ files immutable (hit phase)`);
+}
+
+/**
+ * Cloudflare's _headers, which Nitro writes from the route rules with "/*"
+ * last: Cloudflare joins the headers of every rule that matches a static
+ * file, in file order, so /reset, /profile and /smp-probe would carry two
+ * CSPs (both enforced: reset.html's inline script would fail "/*"'s). Moves
+ * "/*" first and detaches its CSP (`! name`) in each rule that sets its own.
+ */
+async function cloudflareHeaders(file: string): Promise<void> {
+	const blocks = (await readFile(file, "utf8")).trim().split(/\n(?=\S)/);
+	const i = blocks.findIndex((b) => b.startsWith("/*\n"));
+	if (i < 0) throw new Error(`[kernel] ${file} has no "/*" rule`);
+	const [all] = blocks.splice(i, 1);
+	const own = (b: string) => /\n\s+content-security-policy:/i.test(b);
+	const out = [all!, ...blocks.map((b) => own(b) ? b.replace("\n", "\n  ! content-security-policy\n") : b)];
+	await writeFile(file, `${out.join("\n")}\n`);
+	console.log(`[kernel] ${path.relative(process.cwd(), file)}: "/*" first, its CSP detached in ${blocks.filter(own).length} rules`);
 }
 
 /**

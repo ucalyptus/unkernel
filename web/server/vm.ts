@@ -20,7 +20,12 @@ or reloaded (each boot gets a new id).</p>
 <a href="/" rel="noreferrer">Open unkernel</a></p></body></html>
 `;
 
-export default defineHandler(() => new Response(PAGE, {
-	status: 503,
-	headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
-}));
+/** A preview URL, as public/vm-sw.js matches it: /vm/<vmId>/<port>[/...]. */
+const PREVIEW = /^\/vm\/[A-Za-z0-9_-]{1,64}\/(\d{1,5})(\/.*)?$/;
+
+export default defineHandler((event) => {
+	const port = Number(PREVIEW.exec(event.url.pathname)?.[1] ?? 0);
+	return port >= 1 && port <= 65535
+		? new Response(PAGE, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } })
+		: new Response("not a preview URL\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+});

@@ -129,22 +129,26 @@ deploying the page needs no kernel toolchain.
      (`kernel/build.sh all`), cut a release, or name a release that has
      it. So a deploy (Vercel) and CI ship a release, never a local build.
   1 and 2 show as "local build" in About (Settings), 3 as the release's tag.
-- A release: the build (or a dev server, when it starts) downloads only
-  `page.json` and the page loads everything from the release mirror,
+- A release: the build (or a dev server, when it starts) downloads
+  `page.json` from GitHub, then the files the page executes: the kernels'
+  `.wasm.gz` (the SDK gunzips a body that starts with gzip's magic,
+  `js/core/load.ts`), the GL renderer and the Vulkan translator, each
+  checked against GitHub's digest and `page.json`'s sha256 and kept in
+  `web/kernel/release/<tag>/` (`scripts/kernel.ts` pinned()). They are the
+  page's own assets like a local build's (the kernels as hashed `.gz`
+  assets), so no script or wasm comes from another origin. Only the images
+  are loaded from the release mirror,
   `https://mirror.unkernel.dev/github/pithings/unkernel/releases/download/<tag>/<file>`
   (`KW_MIRROR=<url>` another base), because GitHub serves release assets
   without CORS and the mirror with: Range, one ETag on 200 and 206,
   immutable, for the origins it knows (unkernel.dev, localhost, LAN
-  addresses, `*.vercel.app`). The kernels and the Vulkan translator are
-  their `.wasm.gz` (the mirror sends files as they are; the SDK gunzips a
-  body that starts with gzip's magic, `js/core/load.ts`), the GL renderer
-  and the images as they are, and nothing goes into the output;
+  addresses, `*.vercel.app`); nothing is copied for them.
   `page.json`'s ABI must be this checkout's. The GitHub API gives the
   newest release (60 requests an hour per IP without `GITHUB_TOKEN` or
   `GH_TOKEN`; on any API failure the build follows `github.com`'s
   `/releases/latest` redirect). `KW_GITHUB_API` and `KW_GITHUB` replace
   `https://api.github.com` and `https://github.com`, for a stand-in
-  server. The hashed assets and `/distros/` below are local builds' only.
+  server. `/distros/` below is local builds' only.
 - The kernel must match the page: a local base bundle whose kwemu ABI is
   not `KW_ABI_VERSION` only gets a warning, a release is refused (above).
   The page's texts and apps (the Ubuntu app's arm64 tarball, the
@@ -2319,19 +2323,25 @@ installs come from the data disk on later tours. `KW.showcase` has
   unkernel.ucalyptus.me): `NITRO_PRESET=cloudflare_module pnpm build:web`,
   then `wrangler deploy -c .output/server/wrangler.json` from `web/`
   (`web/wrangler.jsonc` names the Worker and its custom domain). The
-  release's files come from the mirror, so nothing large is uploaded, and
-  no compressed siblings are written (the edge compresses). The
+  images come from the mirror, so the largest uploads are the kernels'
+  `.gz` (about 3.6 MiB each), and no compressed siblings are written (the
+  edge compresses). The
   project's Wisp server does not accept that origin, so `src/net.ts`
   DEFAULT_WISP_SERVERS is Mercury Workshop's public one. On Debian with the
   network, `launcher.ts` autoStarter() launches the Herdr starter
   (`apps/agents/starter.ts`: `starter/Starterfile` with `STARTER_OMP=0`)
   once the guest is up when `~/.local/bin/herdr` is missing.
 - A build sends a Content-Security-Policy (`vite.config.ts`
-  `contentSecurityPolicy()`): scripts from this origin, the mirror, blob:
-  and wasm, and the inline scripts and `on*=` handlers of `index.html`,
-  `profile.html`, `smp-probe.html` and `public/reset.html` by hash, read
-  from those files when the build starts. A new inline script elsewhere
-  needs its page added there. The dev server sends none.
+  `contentSecurityPolicy()`): `default-src 'self'`, scripts also from
+  blob: and wasm, images also from Lorem Picsum, frames also from the docs
+  site, connections to any https/wss host. Each page gets its own inline
+  scripts and `on*=` handlers by hash, read from its file when the build
+  starts: `index.html` on every path (the SPA fallback),
+  `public/reset.html` on `/reset`, none on `/profile` and `/smp-probe`. A
+  page with a new inline script needs its route there. The dev server
+  sends none. `server/methods.ts` answers OPTIONS with 204 and other
+  methods than GET and HEAD with 405; `server/vm.ts` answers a malformed
+  `/vm/` path with 404.
 - A LAN `http://` page is not a secure context: no clipboard API, no
   `deviceMemory`, no Web Locks, and no cross-origin isolation. It still
   works.

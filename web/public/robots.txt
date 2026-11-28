@@ -1,2 +1,3 @@
 User-agent: *
 Disallow: /vm/
+Sitemap: https://unkernel.ucalyptus.me/sitemap.xml

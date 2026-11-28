@@ -22,18 +22,21 @@
 // The About dialog says "local build" for 1 and 2 and names the release
 // for 3.
 //
-// A release: only page.json is downloaded (at build time, and when a dev
-// server starts), and the page loads everything from the release mirror
-// (KW_MIRROR, default
+// A release: page.json is downloaded from GitHub (at build time, and when a
+// dev server starts), then the files the page executes: the UP and SMP
+// kernels gzipped (<file>.wasm.gz, gunzipped by the SDK), the GL renderer
+// and the Vulkan translator. Each is fetched from GitHub, checked against
+// GitHub's digest and page.json's sha256, kept in web/kernel/release/<tag>/
+// and served as the page's own assets (pinned(); a build emits them, a dev
+// server serves them from there), so no script or wasm comes from another
+// origin. Only the images are loaded from the release mirror (KW_MIRROR,
+// default
 // https://mirror.unkernel.dev/github/pithings/unkernel/releases/download,
 // then /<tag>/<file>), which sends GitHub's release assets with CORS (GitHub
-// sends them without, so a browser cannot fetch them there): the UP and SMP
-// kernels and the Vulkan translator gzipped (<file>.wasm.gz, gunzipped by
-// the SDK), the GL renderer and the images as they are (the images read
-// with Range requests). Nothing is copied into the output. The mirror
-// answers only the origins it knows (unkernel.dev, localhost, LAN
-// addresses, *.vercel.app). page.json must say this checkout's ABI, or the
-// build fails.
+// sends them without, so a browser cannot fetch them there), read with Range
+// requests. The mirror answers only the origins it knows (unkernel.dev,
+// localhost, LAN addresses, *.vercel.app). page.json must say this
+// checkout's ABI, or the build fails.
 //
 // For a local build (1 and 2):
 // The kernel's URLs: the dev server serves the base's UP and SMP bundles
@@ -106,6 +109,8 @@ const PAGE_DIR = `${DIR}page/`;
 const LOCAL_BASE = `${ROOT}vendor/build/bundle/unkernel.wasm`;
 const LOCAL_DISTROS = `${ROOT}vendor/build/distro/`;
 const LOCAL_GL = `${ROOT}vendor/build/gl-wasm/`;
+/** A release's pinned files (pinned()), by tag. */
+const RELEASE_DIR = `${ROOT}web/kernel/release/`;
 /** The guest GL renderer's files (gl/wasm/build.sh; release assets of the same names). */
 export const GL_FILES = ["virgl.mjs", "virgl.wasm"] as const;
 const LOCAL_VK = `${ROOT}vendor/build/vk/`;
@@ -162,19 +167,16 @@ export interface PageSource {
 	/** Where the translator comes from, or why there is none (logged). */
 	vkWhy: string;
 	/**
-	 * The release mirror's URLs (see the top), or null: the page's own files.
-	 * With it, base is "" and the images' url is the mirror's (file "").
+	 * A release's files (see the top), or null: the page's own build. With it,
+	 * base is "" and the images' url is the mirror's (file "").
 	 */
 	remote: PageRemote | null;
 }
 
-/** The URLs a page loads from the release mirror (page.json's files under /<tag>/). */
+/** A release's kernels, gzipped: local files fetched from GitHub and checked (pinned()), served as the page's assets. */
 export interface PageRemote {
 	kernel: string;
 	kernelSmp: string | null;
-	/** virgl.mjs (it loads virgl.wasm next to itself), or null. */
-	gl: string | null;
-	vk: string | null;
 }
 
 /** The guest Vulkan renderer's translator: kwvk-naga.wasm. */
@@ -413,10 +415,25 @@ interface PageJson {
 	kernel: PageFile; kernelSmp: PageFile | null; gl: PageFile[] | null; vk: PageFile | null; distros: IndexEntry[];
 }
 
-/** The release mirror's base (see the top); vite.config.ts allows scripts from its origin. */
-export const MIRROR = (process.env.KW_MIRROR || DEFAULT_MIRROR).replace(/\/+$/, "");
+/** The release mirror's base (see the top): the images only. */
+const MIRROR = (process.env.KW_MIRROR || DEFAULT_MIRROR).replace(/\/+$/, "");
 
-/** The release's page.json as the page's source, its files on the mirror (see the top); `why`: why no local build. */
+/**
+ * A release file the page executes, fetched from GitHub (download(): checked
+ * against GitHub's digest) and against page.json's sha256, kept in
+ * RELEASE_DIR/<tag>/ (reused while its hash matches); its path.
+ */
+async function pinned(r: Resolved, f: { file: string; sha256: string }, why: string): Promise<string> {
+	const out = path.join(RELEASE_DIR, r.tag, f.file);
+	if (await isFile(out) && sha256(new Uint8Array(await readFile(out))) === f.sha256) return out;
+	const bytes = await download(r, f.file, why);
+	if (sha256(bytes) !== f.sha256) throw new Error(`release ${r.tag}: ${f.file}: sha256 ${sha256(bytes)}, ${PAGE_ASSET} says ${f.sha256}`);
+	await mkdir(path.dirname(out), { recursive: true });
+	await writeFile(out, bytes);
+	return out;
+}
+
+/** The release's page.json as the page's source: its executables pinned from GitHub, its images on the mirror (see the top); `why`: why no local build. */
 async function releaseSource(why: string): Promise<PageSource> {
 	const want = process.env.KW_KERNEL_RELEASE || undefined;
 	let r: Resolved;
@@ -437,18 +454,20 @@ async function releaseSource(why: string): Promise<PageSource> {
 		throw new Error(`release ${r.tag}: ${PAGE_ASSET}: a bad file entry`);
 	const url = (name: string) => `${MIRROR}/${encodeURIComponent(r.tag)}/${name}`;
 	// The gzipped copy where there is one (the SDK gunzips it).
-	const pick = (f: PageFile) => url(f.gz?.file ?? f.file);
-	const gl = j.gl?.find((f) => f.file === GL_FILES[0]) ?? null;
+	const pin = (f: PageFile) => pinned(r, f.gz ?? f, why);
+	for (const f of j.gl ?? []) await pinned(r, f, why);
+	const gl = j.gl ? await glDir(path.join(RELEASE_DIR, r.tag)) : null;
+	const vk = j.vk ? { wasm: await pinned(r, j.vk, why), sha256: j.vk.sha256 } : null;
 	const distros = entries.map((d) => ({
 		name: d.name, url: url(d.file), size: d.size, file: "", sha256: d.sha256, ...(d.image ? { imageId: d.image } : {}),
 	})).sort(byName);
 	return {
-		why: `release ${r.tag} on the mirror ${MIRROR} (${why})`,
+		why: `release ${r.tag}, checked against GitHub; images on the mirror ${MIRROR} (${why})`,
 		kernel: { tag: r.tag, date: r.date, sha256: r.assets?.get(BASE_ASSET)?.sha256 ?? "" },
-		linux: j.linux, base: "", distros, gl: null, vk: null,
-		glWhy: gl ? `release ${r.tag} on the mirror` : `release ${r.tag} has no ${GL_FILES.join(" and ")}`,
-		vkWhy: j.vk ? `release ${r.tag} on the mirror` : `release ${r.tag} has no ${VK_FILE}`,
-		remote: { kernel: pick(j.kernel), kernelSmp: j.kernelSmp ? pick(j.kernelSmp) : null, gl: gl ? url(gl.file) : null, vk: j.vk ? pick(j.vk) : null },
+		linux: j.linux, base: "", distros, gl, vk,
+		glWhy: gl ? `release ${r.tag}, checked against GitHub` : `release ${r.tag} has no ${GL_FILES.join(" and ")}`,
+		vkWhy: vk ? `release ${r.tag}, checked against GitHub` : `release ${r.tag} has no ${VK_FILE}`,
+		remote: { kernel: await pin(j.kernel), kernelSmp: j.kernelSmp ? await pin(j.kernelSmp) : null },
 	};
 }
 
@@ -527,8 +546,8 @@ async function choose(): Promise<PageSource> {
 	return releaseSource(why);
 }
 
-const describe = (s: PageSource) => `${s.kernel.tag === "local" ? "a local build" : `release ${s.kernel.tag}`}${s.remote ? " (mirror)" : ""}, Linux ${s.linux || "?"}; ` +
-	s.distros.map((d) => `${d.name} ${mib(d.size)}`).join(", ") + `; GL renderer: ${s.gl || s.remote?.gl ? "yes" : "none"}; Vulkan translator: ${s.vk || s.remote?.vk ? "yes" : "none"}`;
+const describe = (s: PageSource) => `${s.kernel.tag === "local" ? "a local build" : `release ${s.kernel.tag}`}${s.remote ? " (images on the mirror)" : ""}, Linux ${s.linux || "?"}; ` +
+	s.distros.map((d) => `${d.name} ${mib(d.size)}`).join(", ") + `; GL renderer: ${s.gl ? "yes" : "none"}; Vulkan translator: ${s.vk ? "yes" : "none"}`;
 
 let once: Promise<PageSource> | undefined;
 
@@ -546,15 +565,15 @@ export function pageSource(dev: boolean): Promise<PageSource> {
 			log(`PAGE BUILD: ${describe(s)}`);
 			log(`  why: ${s.why}`);
 			if (s.remote) {
-				log(`  kernel: ${s.remote.kernel}`);
-				log(`  SMP kernel: ${s.remote.kernelSmp ?? "none"}`);
+				log(`  kernel: ${rel(s.remote.kernel)}`);
+				log(`  SMP kernel: ${s.remote.kernelSmp ? rel(s.remote.kernelSmp) : "none"}`);
 				for (const d of s.distros) log(`  ${d.url}${d.imageId ? ` (${d.imageId})` : ""}`);
 			} else {
 				log(`  base: ${rel(s.base)}`);
 				for (const d of s.distros) log(`  ${d.url} <- ${rel(d.file)}${d.imageId ? ` (${d.imageId})` : ""}`);
 			}
-			log(`  GL renderer: ${s.gl ? `${rel(path.dirname(s.gl.mjs))}/ (${s.glWhy})` : s.remote?.gl ? `${s.remote.gl} (${s.glWhy})` : `none (${s.glWhy})`}`);
-			log(`  Vulkan translator: ${s.vk ? `${rel(s.vk.wasm)} (${s.vkWhy})` : s.remote?.vk ? `${s.remote.vk} (${s.vkWhy})` : `none (${s.vkWhy})`}`);
+			log(`  GL renderer: ${s.gl ? `${rel(path.dirname(s.gl.mjs))}/ (${s.glWhy})` : `none (${s.glWhy})`}`);
+			log(`  Vulkan translator: ${s.vk ? `${rel(s.vk.wasm)} (${s.vkWhy})` : `none (${s.vkWhy})`}`);
 			log(line);
 		}
 		return s;
