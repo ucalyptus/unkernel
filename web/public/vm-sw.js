@@ -76,6 +76,8 @@ self.addEventListener("fetch", (event) => {
 	const url = new URL(event.request.url);
 	if (url.origin !== location.origin) return; // cross-origin: the network, as usual
 	const m = PREVIEW_RE.exec(url.pathname);
+	// A port outside 1-65535 is no preview URL: the network answers (server/vm.ts: 404).
+	if (m && !(+m[2] >= 1 && +m[2] <= 65535)) return;
 	if (!m) {
 		// A preview document's root-relative request: to its guest port. Its
 		// clientId is that document (or a worker it started); a navigation has none.

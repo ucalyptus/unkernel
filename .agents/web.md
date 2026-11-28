@@ -2339,9 +2339,15 @@ installs come from the data disk on later tours. `KW.showcase` has
   starts: `index.html` on every path (the SPA fallback),
   `public/reset.html` on `/reset`, none on `/profile` and `/smp-probe`. A
   page with a new inline script needs its route there. The dev server
-  sends none. `server/methods.ts` answers OPTIONS with 204 and other
-  methods than GET and HEAD with 405; `server/vm.ts` answers a malformed
-  `/vm/` path with 404.
+  sends none; each wider source has a comment saying why. `server/methods.ts`
+  answers OPTIONS with 204 and other methods than GET and HEAD with 405;
+  `server/vm.ts` answers a malformed `/vm/` path (or a port outside
+  1-65535) with 404, and `public/vm-sw.js` leaves those to the network too.
+- Cloudflare replaces every static file on a deploy, so a Cloudflare build
+  puts the hashed assets of the last 5 builds back into `assets/`
+  (`vite.config.ts` keepAssets(), kept in gitignored
+  `web/kernel/assets-history/`): a tab opened before a deploy can still
+  load its build's chunks.
 - A LAN `http://` page is not a secure context: no clipboard API, no
   `deviceMemory`, no Web Locks, and no cross-origin isolation. It still
   works.

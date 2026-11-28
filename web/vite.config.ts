@@ -56,7 +56,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { copyFile, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
@@ -79,13 +79,9 @@ const BUILD = process.argv.includes("build");
 /**
  * A page's Content-Security-Policy, with the inline scripts and on*=
  * handlers of `page` (relative to web/) by hash; none without one.
- * Everything else is this origin (default-src), except: scripts also from
- * blob: (the SDK's worker and audio worklet sources) and compiled wasm (the
- * kernel and the JIT); inline styles (React's style attributes, the pages'
- * <style>); images from Lorem Picsum (desktop.ts), data: and blob:; frames
- * from the docs site (src/docs.ts DOCS_URL); connections to any https/wss
- * host (the apps' downloads, the image mirror, Wisp servers, ?wisp= ones)
- * and a Wisp server on localhost.
+ * Everything is this origin (default-src) unless a directive below says
+ * otherwise; each wider source is commented with why it is needed, so it is
+ * not tightened away by mistake.
  */
 function contentSecurityPolicy(page?: string): string {
 	const sha = (s: string) => `'sha256-${createHash("sha256").update(s).digest("base64")}'`;
@@ -95,16 +91,31 @@ function contentSecurityPolicy(page?: string): string {
 		for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) scripts.push(sha(m[1]!));
 		for (const m of html.matchAll(/\son[a-z]+="([^"]*)"/g)) handlers.push(sha(m[1]!));
 	}
-	const script = ["'self'", "'wasm-unsafe-eval'", "blob:", ...scripts, ...(handlers.length ? ["'unsafe-hashes'", ...handlers] : [])];
+	const script = [
+		"'self'",
+		// The kernel and the JIT compile wasm at run time; no JS eval.
+		"'wasm-unsafe-eval'",
+		// The SDK starts its workers and the audio worklet from blob: sources it builds (js/web/worker.ts, cpu.ts, wasi.ts, audio.ts).
+		"blob:",
+		...scripts,
+		// 'unsafe-hashes' only lets the hashed on*= handlers run (index.html's Reload button), not any other.
+		...(handlers.length ? ["'unsafe-hashes'", ...handlers] : []),
+	];
 	return [
 		"default-src 'self'",
 		`script-src ${script.join(" ")}`,
+		// React's style attributes and the pages' <style> blocks: inline styles cannot run code.
 		"style-src 'self' 'unsafe-inline'",
+		// Lorem Picsum's wallpapers and thumbnails (desktop.ts); data: and blob: for decoded and blurred copies.
 		"img-src 'self' data: blob: https://picsum.photos https://fastly.picsum.photos",
 		"media-src 'self' blob:",
 		"font-src 'self' data:",
-		"connect-src 'self' https: wss: blob: data: ws://localhost:* ws://127.0.0.1:*",
+		// https:/wss: for any host: the apps' downloads (download.ts), the image mirror, the
+		// Wisp server and ?wisp= ones the user picks. No localhost: the preview and port
+		// checks reach the guest through its own sockets (vm.fetch), not window.fetch.
+		"connect-src 'self' https: wss: blob: data:",
 		"worker-src 'self' blob:",
+		// The Docs window (src/docs.ts DOCS_URL).
 		"frame-src 'self' https://docs.unkernel.dev",
 		"manifest-src 'self'",
 		"object-src 'none'",
@@ -113,6 +124,11 @@ function contentSecurityPolicy(page?: string): string {
 		"frame-ancestors 'self'",
 	].join("; ");
 }
+
+/** The hashed assets of earlier builds (keepAssets()), in gitignored web/kernel/. */
+const ASSET_HISTORY = path.join(import.meta.dirname, "kernel/assets-history");
+/** How many builds' assets a Cloudflare deploy keeps serving. */
+const KEEP_BUILDS = 5;
 
 /**
  * __KW_BUILD__ (src/env.d.ts), shown in the About dialog: the Linux release
@@ -481,18 +497,55 @@ export default defineConfig({
 			},
 		},
 		{
-			// Cloudflare: one CSP per static page (cloudflareHeaders()), after
-			// Nitro wrote _headers.
-			name: "unkernel:cloudflare-headers",
+			// Cloudflare: one CSP per static page (cloudflareHeaders()), and the
+			// assets of the last builds kept (keepAssets()), after Nitro's build.
+			name: "unkernel:cloudflare",
 			buildApp: {
 				order: "post",
 				async handler() {
-					if (output?.preset.startsWith("cloudflare")) await cloudflareHeaders(path.join(output.publicDir, "_headers"));
+					if (!output?.preset.startsWith("cloudflare")) return;
+					await cloudflareHeaders(path.join(output.publicDir, "_headers"));
+					await keepAssets(path.join(output.publicDir, "assets"));
 				},
 			},
 		},
 	],
 });
+
+/**
+ * Cloudflare replaces every static file on a deploy, so a tab opened before
+ * it would get a 404 for a chunk of its build loaded later (an app's files,
+ * the boot module). Puts the assets of the last KEEP_BUILDS builds, kept in
+ * ASSET_HISTORY, back into this output's assets/ (their names hold their
+ * content's hash, so they never clash with this build's), then records this
+ * build's there.
+ */
+async function keepAssets(dir: string): Promise<void> {
+	const files = async (d: string) => (await readdir(d, { recursive: true, withFileTypes: true }))
+		.filter((e) => e.isFile() && e.name !== "builds.json").map((e) => path.relative(d, path.join(e.parentPath, e.name)));
+	const current = (await files(dir)).sort();
+	const manifest = path.join(ASSET_HISTORY, "builds.json");
+	let builds: string[][] = [];
+	try { builds = JSON.parse(await readFile(manifest, "utf8")) as string[][]; } catch { /* the first build */ }
+	const here = new Set(current);
+	let restored = 0;
+	for (const f of new Set(builds.flat())) {
+		if (here.has(f) || !existsSync(path.join(ASSET_HISTORY, f))) continue;
+		await mkdir(path.dirname(path.join(dir, f)), { recursive: true });
+		await copyFile(path.join(ASSET_HISTORY, f), path.join(dir, f));
+		restored++;
+	}
+	for (const f of current) {
+		if (existsSync(path.join(ASSET_HISTORY, f))) continue;
+		await mkdir(path.dirname(path.join(ASSET_HISTORY, f)), { recursive: true });
+		await copyFile(path.join(dir, f), path.join(ASSET_HISTORY, f));
+	}
+	if (JSON.stringify(builds.at(-1)) !== JSON.stringify(current)) builds = [...builds, current].slice(-KEEP_BUILDS);
+	const keep = new Set(builds.flat());
+	for (const f of await files(ASSET_HISTORY)) if (!keep.has(f)) await rm(path.join(ASSET_HISTORY, f));
+	await writeFile(manifest, `${JSON.stringify(builds)}\n`);
+	console.log(`[kernel] assets: ${restored} files of ${builds.length - 1} earlier builds kept for open tabs`);
+}
 
 /**
  * Vercel (Build Output API v3): the images' Cache-Control. Nitro's route
