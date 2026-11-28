@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026
+set -eu
+
+# Starter configuration: edit the package list below and pin OMP here if needed.
+# Empty selects the latest stable OMP.
+OMP_REF="${OMP_REF:-}"
+
+case "${1:-}" in
+    --help|-h)
+        printf '%s\n' 'Usage: sh starter/Starterfile' \
+            'Install Herdr, OMP, and Python support in a Debian Unkernel guest.' \
+            'Edit this Starterfile or set OMP_REF=vX.Y.Z to pin OMP.'
+        exit 0
+        ;;
+    '') ;;
+    *) printf 'Unknown argument: %s\n' "$1" >&2; exit 2 ;;
+esac
+
+
+if ! command -v apt-get >/dev/null 2>&1; then
+    printf '%s\n' 'This starter requires Debian. Select Debian in Unkernel first.' >&2
+    exit 1
+fi
+
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo -n "$@"
+    fi
+}
+
+as_root apt-get update
+as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates curl git python3 python3-venv libstdc++6 libgcc-s1
+
+export HERDR_INSTALL_DIR="$HOME/.local/bin"
+export PI_INSTALL_DIR="$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.local/bin"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Download completely before execution; both official installers verify binaries.
+curl -fsSL https://herdr.dev/install.sh -o "$tmp/herdr.sh"
+sh "$tmp/herdr.sh"
+curl -fsSL https://omp.sh/install -o "$tmp/omp.sh"
+if [ -n "$OMP_REF" ]; then
+    sh "$tmp/omp.sh" --binary --ref "$OMP_REF"
+else
+    sh "$tmp/omp.sh" --binary
+fi
+
+omp setup python
+herdr --version
+omp --version
+omp setup python --check
+
+path_line="export PATH=\"\$HOME/.local/bin:\$PATH\""
+if ! grep -Fqx "$path_line" "$HOME/.profile" 2>/dev/null; then
+    printf '\n%s\n' "$path_line" >> "$HOME/.profile"
+fi
+printf '%s\n' "Installed. Run: . \"\$HOME/.profile\"" \
+    'Then launch herdr, and run omp inside a pane. Authenticate with omp login.'

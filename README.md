@@ -24,6 +24,37 @@ with sound. It runs entirely on your device, with nothing to install and no
 server, and every layer is open source. [How it works](#-how-it-works)
 explains the design.
 
+### Local coding-agent starter
+
+[`starter/Starterfile`](starter/Starterfile) is an editable shell recipe, not
+a Dockerfile. Configure the OMP release with `OMP_REF`, edit the apt package
+list, or add setup commands directly in that file. It installs
+[Herdr](https://herdr.dev/), [OMP](https://omp.sh/), Python 3 and venv support,
+then runs `omp setup python`. The official installers verify downloaded
+binaries. No credentials are included.
+
+From a host with Node 24+, boot a persistent Debian guest with the recipe
+mounted read-only (run from this checkout):
+
+```sh
+mkdir -p tmp
+npx --yes unkernel@0.2.0 --distro debian --data "$PWD/tmp/starter.ext4" \
+  --mount "$PWD/starter:/mnt/starter:ro"
+```
+
+Then, inside the guest:
+
+```sh
+sh /mnt/starter/Starterfile
+. "$HOME/.profile"
+herdr
+```
+
+Run `omp login` and then `omp` inside a Herdr pane. The recipe runs only
+when invoked, not on every boot. Re-running it refreshes the binaries.
+To pin OMP without editing the file, run
+`OMP_REF=vX.Y.Z sh /mnt/starter/Starterfile`.
+
 <p align="center">
   <img alt="Linux programs run on kwemu, an aarch64 CPU linked into the Linux kernel, built together into unkernel.wasm, which talks to the JavaScript SDK" src="assets/architecture.svg" width="760">
 </p>
