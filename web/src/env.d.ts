@@ -27,3 +27,9 @@ declare module "virtual:unkernel-kernel" {
 	export const vkShaderUrl: URL | null;
 	export const distros: { name: string; url: string; size: number; imageId?: string }[];
 }
+
+/** A file's text (Vite's ?raw import). */
+declare module "*?raw" {
+	const text: string;
+	export default text;
+}

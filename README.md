@@ -53,7 +53,14 @@ herdr
 Run `omp login` and then `omp` inside a Herdr pane. The recipe runs only
 when invoked, not on every boot. Re-running it refreshes the binaries.
 To pin OMP without editing the file, run
-`OMP_REF=vX.Y.Z sh /mnt/starter/Starterfile`.
+`OMP_REF=vX.Y.Z sh /mnt/starter/Starterfile`; `STARTER_OMP=0` skips OMP.
+
+On this fork's page (unkernel.ucalyptus.me) the Debian guest runs the
+Starterfile by itself, with `STARTER_OMP=0`, on a load where
+`~/.local/bin/herdr` is missing (the AI folder's Herdr starter runs it again).
+Its network goes through Mercury Workshop's public Wisp server
+(`wss://wisp.mercurywork.shop/`), since the project's accepts only
+unkernel.dev; that server's operator sees which hosts the guest connects to.
 
 <p align="center">
   <img alt="Linux programs run on kwemu, an aarch64 CPU linked into the Linux kernel, built together into unkernel.wasm, which talks to the JavaScript SDK" src="assets/architecture.svg" width="760">

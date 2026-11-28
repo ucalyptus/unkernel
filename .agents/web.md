@@ -2320,9 +2320,12 @@ installs come from the data disk on later tours. `KW.showcase` has
   then `wrangler deploy -c .output/server/wrangler.json` from `web/`
   (`web/wrangler.jsonc` names the Worker and its custom domain). The
   release's files come from the mirror, so nothing large is uploaded, and
-  no compressed siblings are written (the edge compresses). The default
-  Wisp server does not accept that origin: the guest's network reaches
-  only the fetch() routes (apt from Debian's mirror) there.
+  no compressed siblings are written (the edge compresses). The
+  project's Wisp server does not accept that origin, so `src/net.ts`
+  DEFAULT_WISP_SERVERS is Mercury Workshop's public one. On Debian with the
+  network, `launcher.ts` autoStarter() launches the Herdr starter
+  (`apps/agents/starter.ts`: `starter/Starterfile` with `STARTER_OMP=0`)
+  once the guest is up when `~/.local/bin/herdr` is missing.
 - A build sends a Content-Security-Policy (`vite.config.ts`
   `contentSecurityPolicy()`): scripts from this origin, the mirror, blob:
   and wasm, and the inline scripts and `on*=` handlers of `index.html`,

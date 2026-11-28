@@ -6,11 +6,14 @@
 import { NetStack, fetchRoutes, wispBackend, type NetSpec } from "./sdk.ts";
 
 /**
- * The page's Wisp server, the project's own. It accepts only the page's
- * origins (unkernel.dev, and localhost for the dev server); a page served
- * elsewhere needs its own (?wisp=).
+ * The page's Wisp server: Mercury Workshop's public one (the Wisp protocol's
+ * authors), which accepts any origin. The project's own,
+ * wss://wisp.unkernel.dev:6680/, accepts only unkernel.dev and localhost, so
+ * this fork's page (unkernel.ucalyptus.me) cannot use it. Its operator sees
+ * the hosts the guest connects to and any plain-HTTP traffic; TLS from the
+ * guest stays end to end. `?wisp=URL` picks another.
  */
-export const DEFAULT_WISP_SERVERS: readonly string[] = Object.freeze(["wss://wisp.unkernel.dev:6680/"]);
+export const DEFAULT_WISP_SERVERS: readonly string[] = Object.freeze(["wss://wisp.mercurywork.shop/"]);
 
 /** Guest-visible host name to base URL; null or empty: none. */
 type Routes = Record<string, string> | null;

@@ -76,6 +76,7 @@
 // but disabled, with why; so is one whose `packages` leave out this boot's
 // distro (?distro=).
 import { createElement } from "react";
+import starter from "./apps/agents/starter.ts";
 import { isPageApp, type AppDef, type AppDownload, type AppFiles, type Distro, type TerminalApp } from "./apps/types.ts";
 import { Installer } from "./components/Installer.tsx";
 import { getFile, getFiles, pushFile, pushFiles, type FileSpec } from "./download.ts";
@@ -550,6 +551,17 @@ export function showcaseFromUrl(): void {
 	const v = new URLSearchParams(location.search).get("showcase");
 	if (v === null || v === "0") return;
 	void import("./showcase.ts").then((m) => m.runShowcase(v), (e) => KW.ui?.toast(`showcase: ${(e as Error)?.message ?? e}`));
+}
+
+/**
+ * The Herdr starter (apps/agents/starter.ts), on every load once the guest is
+ * up (boot.ts), when ~/.local/bin/herdr is missing: Debian with the network
+ * only. With the data disk, it runs once; without (?data=0), on each load.
+ */
+export async function autoStarter(vm: KernelHandle): Promise<void> {
+	if (!KW.config.net || KW.config.guest !== "debian") return;
+	const r = await vm.exec("/bin/sh", ["-c", '[ -x "$HOME/.local/bin/herdr" ]']);
+	if (r.exitCode !== 0) await launch(starter);
 }
 
 /** Apps between the click and their window appearing (checked, their files being written). */

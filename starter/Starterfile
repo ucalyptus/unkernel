@@ -4,14 +4,16 @@
 set -eu
 
 # Starter configuration: edit the package list below and pin OMP here if needed.
-# Empty selects the latest stable OMP.
+# Empty selects the latest stable OMP. STARTER_OMP=0 skips OMP (Herdr and
+# Python only); the browser page runs it so.
 OMP_REF="${OMP_REF:-}"
+STARTER_OMP="${STARTER_OMP:-1}"
 
 case "${1:-}" in
     --help|-h)
         printf '%s\n' 'Usage: sh starter/Starterfile' \
             'Install Herdr, OMP, and Python support in a Debian Unkernel guest.' \
-            'Edit this Starterfile or set OMP_REF=vX.Y.Z to pin OMP.'
+            'Edit this Starterfile or set OMP_REF=vX.Y.Z to pin OMP; STARTER_OMP=0 skips OMP.'
         exit 0
         ;;
     '') ;;
@@ -49,21 +51,24 @@ trap 'exit 143' TERM
 # Download completely before execution; both official installers verify binaries.
 curl -fsSL https://herdr.dev/install.sh -o "$tmp/herdr.sh"
 sh "$tmp/herdr.sh"
-curl -fsSL https://omp.sh/install -o "$tmp/omp.sh"
-if [ -n "$OMP_REF" ]; then
-    sh "$tmp/omp.sh" --binary --ref "$OMP_REF"
-else
-    sh "$tmp/omp.sh" --binary
-fi
-
-omp setup python
 herdr --version
-omp --version
-omp setup python --check
+if [ "$STARTER_OMP" != 0 ]; then
+    curl -fsSL https://omp.sh/install -o "$tmp/omp.sh"
+    if [ -n "$OMP_REF" ]; then
+        sh "$tmp/omp.sh" --binary --ref "$OMP_REF"
+    else
+        sh "$tmp/omp.sh" --binary
+    fi
+    omp setup python
+    omp --version
+    omp setup python --check
+fi
 
 path_line="export PATH=\"\$HOME/.local/bin:\$PATH\""
 if ! grep -Fqx "$path_line" "$HOME/.profile" 2>/dev/null; then
     printf '\n%s\n' "$path_line" >> "$HOME/.profile"
 fi
-printf '%s\n' "Installed. Run: . \"\$HOME/.profile\"" \
-    'Then launch herdr, and run omp inside a pane. Authenticate with omp login.'
+printf '%s\n' "Installed. Run: . \"\$HOME/.profile\"" 'Then launch herdr.'
+if [ "$STARTER_OMP" != 0 ]; then
+    printf '%s\n' 'Run omp inside a Herdr pane. Authenticate with omp login.'
+fi
